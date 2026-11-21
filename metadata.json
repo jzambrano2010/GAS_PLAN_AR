@@ -1,0 +1,8 @@
+{
+  "name": "Remix calculo de gas",
+  "description": "cambiamos a app de gas",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
