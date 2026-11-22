@@ -1,0 +1,303 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Deny all unmatched paths by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'zambrano.julio@gmail.com'
+      );
+    }
+
+    // --- Validation Blueprints (Synchronized with firebase-blueprint.json) ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'cuitOrMatricula',
+          'role',
+          'licenseStatus',
+          'licenseCode',
+          'trialStartedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'cuitOrMatricula',
+          'role',
+          'licenseStatus',
+          'licenseCode',
+          'trialStartedAt',
+          'licenseActivatedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 200
+        && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.displayName is string
+        && data.displayName.size() <= 120
+        && data.cuitOrMatricula is string
+        && data.cuitOrMatricula.size() <= 80
+        && data.role in ['profesional', 'admin']
+        && data.licenseStatus in ['trial', 'active', 'expired']
+        && data.licenseCode is string
+        && data.licenseCode.size() <= 64
+        && (data.licenseCode == '' || data.licenseCode.matches('^LIC-PRO-[A-Z0-9-]{4,32}$'))
+        && data.trialStartedAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('licenseActivatedAt' in data) || data.licenseActivatedAt is timestamp);
+    }
+
+    function isValidLicenseCode(data) {
+      return data.keys().hasAll([
+          'code',
+          'status',
+          'durationDays',
+          'createdBy',
+          'redeemedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code',
+          'status',
+          'durationDays',
+          'createdBy',
+          'redeemedBy',
+          'createdAt',
+          'updatedAt',
+          'redeemedAt'
+        ])
+        && data.code is string
+        && data.code.size() >= 12
+        && data.code.size() <= 64
+        && data.code.matches('^LIC-PRO-[A-Z0-9-]{4,32}$')
+        && data.status in ['available', 'redeemed', 'revoked']
+        && data.durationDays is int
+        && data.durationDays >= 1
+        && data.durationDays <= 365
+        && data.createdBy is string
+        && data.createdBy.size() >= 1
+        && data.createdBy.size() <= 128
+        && data.createdBy.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.redeemedBy is string
+        && data.redeemedBy.size() <= 128
+        && (data.redeemedBy == '' || data.redeemedBy.matches('^[a-zA-Z0-9_\\-]+$'))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('redeemedAt' in data) || data.redeemedAt is timestamp);
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'grantedBy', 'createdAt'])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.grantedBy is string
+        && data.grantedBy.size() >= 1
+        && data.grantedBy.size() <= 128
+        && data.grantedBy.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection: /users/{userId} (PII Isolated to Owner or Admin) ---
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && isOwner(userId)
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().role == 'profesional'
+        && incoming().licenseStatus == 'trial'
+        && incoming().licenseCode == ''
+        && !('licenseActivatedAt' in incoming())
+        && incoming().trialStartedAt == request.time
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().trialStartedAt == existing().trialStartedAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin management
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'cuitOrMatricula',
+              'role',
+              'licenseStatus',
+              'licenseCode',
+              'licenseActivatedAt',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Tier 2 Action A: Owner updates own profile metadata only
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'cuitOrMatricula',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Tier 2 Action B: Owner atomically redeems a valid unused commercial license code
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'licenseStatus',
+              'licenseCode',
+              'licenseActivatedAt',
+              'updatedAt'
+            ])
+            && incoming().licenseStatus == 'active'
+            && incoming().licenseCode.size() >= 12
+            && incoming().licenseCode != existing().licenseCode
+            && incoming().licenseActivatedAt == request.time
+            && exists(/databases/$(database)/documents/licenseCodes/$(incoming().licenseCode))
+            && get(/databases/$(database)/documents/licenseCodes/$(incoming().licenseCode)).data.status == 'available'
+            && getAfter(/databases/$(database)/documents/licenseCodes/$(incoming().licenseCode)).data.status == 'redeemed'
+            && getAfter(/databases/$(database)/documents/licenseCodes/$(incoming().licenseCode)).data.redeemedBy == request.auth.uid
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(userId) && isAdmin();
+    }
+
+    // --- Collection: /licenseCodes/{codeId} (Admin-Issued, Atomic Single-Use) ---
+    match /licenseCodes/{codeId} {
+      allow get: if isVerified()
+        && isValidId(codeId)
+        && (
+          isAdmin()
+          || resource == null
+          || existing().status == 'available'
+          || existing().redeemedBy == request.auth.uid
+        );
+
+      allow list: if isAdmin();
+
+      allow create: if isVerified()
+        && isValidId(codeId)
+        && isValidLicenseCode(incoming())
+        && isAdmin()
+        && incoming().code == codeId
+        && incoming().status == 'available'
+        && incoming().createdBy == request.auth.uid
+        && incoming().redeemedBy == ''
+        && !('redeemedAt' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(codeId)
+        && isValidLicenseCode(incoming())
+        && incoming().code == existing().code
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin may revoke or adjust duration
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'durationDays',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Tier 2 Action: Verified user atomically redeems an available license code (terminal lock on redeemed/revoked)
+          (
+            existing().status == 'available'
+            && incoming().status == 'redeemed'
+            && incoming().redeemedBy == request.auth.uid
+            && incoming().redeemedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'redeemedBy',
+              'redeemedAt',
+              'updatedAt'
+            ])
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.licenseCode == codeId
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.licenseStatus == 'active'
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(codeId) && isAdmin();
+    }
+
+    // --- Collection: /admins/{userId} (Admin Registry) ---
+    match /admins/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming())
+        && isAdmin()
+        && incoming().uid == userId
+        && incoming().grantedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+  }
+}

@@ -1,0 +1,185 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated GasPlan AR professional profile with tamper-proof trial start date and commercial license status.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google account email address (PII - owner or admin read only).",
+          "minLength": 3,
+          "maxLength": 200,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the professional or gas installer.",
+          "maxLength": 120
+        },
+        "cuitOrMatricula": {
+          "type": "string",
+          "description": "Optional CUIT or ENARGAS installer registration number.",
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "description": "Application access role. Non-admins may only hold 'profesional'.",
+          "enum": ["profesional", "admin"]
+        },
+        "licenseStatus": {
+          "type": "string",
+          "description": "Current subscription state.",
+          "enum": ["trial", "active", "expired"]
+        },
+        "licenseCode": {
+          "type": "string",
+          "description": "Redeemed commercial license code or empty string when on trial.",
+          "maxLength": 64,
+          "pattern": "^(|LIC-PRO-[A-Z0-9-]{4,32})$"
+        },
+        "trialStartedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp marking when the 15-day evaluation started."
+        },
+        "licenseActivatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest commercial 60-day license activation."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable creation server timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last modification server timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "cuitOrMatricula",
+        "role",
+        "licenseStatus",
+        "licenseCode",
+        "trialStartedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LicenseCode": {
+      "title": "LicenseCode",
+      "description": "Admin-issued 60-day commercial activation code that can be redeemed once atomically.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Unique activation code matching the document ID.",
+          "minLength": 12,
+          "maxLength": 64,
+          "pattern": "^LIC-PRO-[A-Z0-9-]{4,32}$"
+        },
+        "status": {
+          "type": "string",
+          "description": "Lifecycle state. 'redeemed' and 'revoked' are terminal for non-admins.",
+          "enum": ["available", "redeemed", "revoked"]
+        },
+        "durationDays": {
+          "type": "integer",
+          "description": "Validity duration in days (default 60)."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Admin UID that issued this code.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "redeemedBy": {
+          "type": "string",
+          "description": "UID of the user who redeemed the code, or empty string if unused.",
+          "maxLength": 128,
+          "pattern": "^(|[a-zA-Z0-9_\\-]+)$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the code was generated."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp."
+        },
+        "redeemedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the code was redeemed."
+        }
+      },
+      "required": [
+        "code",
+        "status",
+        "durationDays",
+        "createdBy",
+        "redeemedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Explicit database registry granting admin capabilities to a verified Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Admin Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grantedBy": {
+          "type": "string",
+          "description": "UID of the administrator who granted this record.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when admin role was granted."
+        }
+      },
+      "required": ["uid", "grantedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private per-user profile and license record isolated by UID."
+    },
+    "/licenseCodes/{codeId}": {
+      "schema": { "$ref": "#/entities/LicenseCode" },
+      "description": "Commercial activation codes issued by admins and redeemed atomically by users."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted administrator role lookup table."
+    }
+  }
+}

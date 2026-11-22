@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import Script from 'next/script';
 import './globals.css';
+import FirebaseErrorBoundary from '@/components/FirebaseErrorBoundary';
+import { FirebaseProvider } from '@/components/FirebaseProvider';
 
 export const metadata: Metadata = {
   title: 'GasPlan AR - Diseño e Ingeniería de Gas Natural NAG-200 & Sigas Thermofusión',
@@ -29,7 +31,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           strategy="beforeInteractive"
         />
       </head>
-      <body suppressHydrationWarning>{children}</body>
+      <body suppressHydrationWarning>
+        <FirebaseErrorBoundary>
+          <FirebaseProvider>{children}</FirebaseProvider>
+        </FirebaseErrorBoundary>
+      </body>
     </html>
   );
 }
